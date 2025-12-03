@@ -602,3 +602,96 @@ body {
 .btn-advertencia-continuar:hover {
     background: #2980b9;
 }
+
+/* Modal de verificación de ubicación */
+.confirmacion-ubicacion-overlay {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    background: rgba(0, 0, 0, 0.8);
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    z-index: 10001;
+}
+
+.confirmacion-ubicacion-modal {
+    background: #ffffff;
+    border-radius: 16px;
+    padding: 20px 24px;
+    max-width: 420px;
+    width: 90%;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.3);
+    font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    color: #222;
+}
+
+.confirmacion-header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 12px;
+}
+
+.confirmacion-header h3 {
+    margin: 0;
+    font-size: 20px;
+}
+
+.confirmacion-icono {
+    font-size: 24px;
+}
+
+.confirmacion-body p {
+    margin: 4px 0;
+    font-size: 14px;
+}
+
+.confirmacion-body p strong {
+    font-weight: 600;
+}
+
+.confirmacion-body a {
+    color: #1a73e8;
+    text-decoration: none;
+}
+
+.confirmacion-body a:hover {
+    text-decoration: underline;
+}
+
+.confirmacion-footer {
+    display: flex;
+    justify-content: flex-end;
+    gap: 12px;
+    margin-top: 16px;
+}
+
+.confirmacion-footer button {
+    border: none;
+    border-radius: 8px;
+    padding: 8px 14px;
+    font-size: 14px;
+    cursor: pointer;
+    font-weight: 600;
+}
+
+.btn-ubicacion-incorrecta {
+    background: #f44336;
+    color: #ffffff;
+}
+
+.btn-ubicacion-correcta {
+    background: #4caf50;
+    color: #ffffff;
+}
+
+.btn-ubicacion-incorrecta:hover {
+    background: #d32f2f;
+}
+
+.btn-ubicacion-correcta:hover {
+    background: #388e3c;
+}

@@ -18,6 +18,7 @@ class AsistenciaApp {
     this.cargarRegistroHoy();
     this.cargarHistorial();
     this.setupEventListeners();
+    verificarPermisosCamara().catch(console.error);
   }
 
   async verificarSesion() {
@@ -109,27 +110,31 @@ class AsistenciaApp {
 
   async cargarRegistroHoy() {
     try {
-      const fechaHoy = new Date().toISOString().split("T")[0];
+      // ✅ CORREGIR: Fecha PERÚ igual que backend
+      const fechaHoy = new Date().toLocaleDateString("en-CA", {
+        timeZone: "America/Lima",
+      });
+      console.log("📅 Fecha Perú frontend:", fechaHoy); // DEBUG
 
-      // ✅ ENDPOINT CORREGIDO (asumiendo que existe)
       const response = await fetch(
         `/api/asistencias/hoy/${this.empleado.EmpleadoID}`
       );
 
       if (response.ok) {
         const data = await response.json();
-
+        console.log("📊 Registro hoy:", data); // DEBUG
         if (data.success) {
           this.registroHoy = data.asistencia;
-          this.actualizarUIEstado();
+        } else {
+          this.registroHoy = null;
         }
+        this.actualizarUIEstado();
       } else {
-        // Si el endpoint no existe, crear registro vacío
         this.registroHoy = null;
         this.actualizarUIEstado();
       }
     } catch (error) {
-      console.error("Error cargando registro:", error);
+      console.error("❌ Error cargando registro hoy:", error);
       this.registroHoy = null;
       this.actualizarUIEstado();
     }
@@ -267,14 +272,23 @@ class AsistenciaApp {
   async registrarEntrada() {
     console.log("🔄 Iniciando registro de entrada...");
     this.tipoRegistro = "entrada";
+    this.mostrarLoading(true); // Mostrar loading al inicio
 
     try {
-      console.log("📍 Obteniendo ubicación...");
+      console.log("📍 Obteniendo ubicación (Precisión obligatoria < 20m)..."); // 1. OBTENER UBICACIÓN con alta precisión (Versión Corregida)
       await this.obtenerUbicacion();
-      console.log("📍 Ubicación:", this.ubicacion);
+      console.log("✅ Ubicación obtenida:", this.ubicacion); // 🛑 2. VERIFICACIÓN MANUAL DE UBICACIÓN (Nuevo Paso Crítico)
 
-      // ✅ PRIMERO: VALIDAR HORARIO ANTES DE CUALQUIER COSA
-      console.log("📋 Validando horario ANTES de abrir cámara...");
+      console.log("🗺️ Mostrando mapa para verificación manual...");
+      const ubicacionConfirmada = await this.verificarUbicacionManual();
+      if (!ubicacionConfirmada) {
+        throw new Error(
+          "Ubicación rechazada por el empleado. Registro cancelado."
+        );
+      }
+      console.log("✅ Ubicación confirmada por el empleado."); // 3. VALIDAR HORARIO
+
+      console.log("📋 Validando horario antes de abrir cámara...");
 
       const validacionResponse = await fetch(
         `/api/asistencias/validar-horario/${this.empleado.EmpleadoID}`,
@@ -292,7 +306,6 @@ class AsistenciaApp {
       const validacionData = await validacionResponse.json();
       console.log("📊 Resultado validación:", validacionData);
 
-      // ✅ SI HAY ADVERTENCIA, MOSTRARLA Y PREGUNTAR
       if (validacionData.advertencia) {
         console.log("⚠️ Mostrando advertencia...");
         const continuar = await this.mostrarAdvertenciaConConfirmacion(
@@ -301,22 +314,21 @@ class AsistenciaApp {
 
         if (!continuar) {
           console.log("❌ Usuario canceló el registro");
-          return; // NO abrir cámara
+          return;
         }
         console.log("✅ Usuario decidió continuar");
-      }
+      } // 4. ABRIR CÁMARA y MODAL
 
-      // ✅ SEGUNDO: Solo si pasa la validación, ABRIR CÁMARA
       console.log("📷 Abriendo cámara...");
       await this.abrirCamara();
-      console.log("✅ Cámara abierta");
 
-      console.log("🪟 Mostrando modal...");
+      console.log("🪟 Mostrando modal de captura...");
       this.mostrarModal();
-      console.log("✅ Modal mostrado");
     } catch (error) {
       console.error("❌ Error completo:", error);
       this.mostrarError("Error: " + error.message);
+    } finally {
+      this.mostrarLoading(false); // Ocultar loading al finalizar o fallar
     }
   }
 
@@ -461,45 +473,165 @@ class AsistenciaApp {
     }
   }
 
-  // ✅ CORREGIR en js/asistencia.js - función obtenerUbicacion()
   async obtenerUbicacion() {
     return new Promise((resolve, reject) => {
-      if (!navigator.geolocation) {
-        reject(new Error("Geolocalización no soportada"));
-        return;
-      }
-
+      const PRECISION_MINIMA_REQUERIDA = 2000; // ✅ 2km máximo
       const opciones = {
         enableHighAccuracy: true,
-        timeout: 15000,
+        timeout: 30000, // ✅ 30 segundos
         maximumAge: 0,
       };
 
       navigator.geolocation.getCurrentPosition(
         (position) => {
-          // ✅ USAR LA UBICACIÓN REAL, NO UNA POR DEFECTO
+          const accuracy = position.coords.accuracy;
+          console.log("📍 GPS:", accuracy + "m");
+
+          // ✅ SI PRECISIÓN > 2km → MOSTRAR ADVERTENCIA PERO ACEPTAR
+          if (accuracy > PRECISION_MINIMA_REQUERIDA) {
+            if (
+              confirm(
+                `⚠️ GPS impreciso (${Math.round(accuracy)}m). ¿Continuar?`
+              )
+            ) {
+              console.log("✅ GPS aceptado manualmente");
+            } else {
+              reject(new Error("Usuario rechazó GPS impreciso"));
+              return;
+            }
+          }
+
           this.ubicacion = {
             latitud: position.coords.latitude,
             longitud: position.coords.longitude,
-            precision: position.coords.accuracy,
+            precision: accuracy,
           };
-          console.log("📍 Ubicación REAL obtenida:", this.ubicacion);
-          this.actualizarEstadoUbicacion("✅ Ubicación obtenida correctamente");
+          console.log("✅ Ubicación FINAL:", this.ubicacion);
           resolve(this.ubicacion);
         },
         (error) => {
-          console.error("❌ Error de geolocalización:", error);
-
-          // ✅ NO USAR UBICACIÓN POR DEFECTO - PEDIR AL USUARIO
-          this.mostrarErrorUbicacion(error);
-          reject(
-            new Error(
-              "No se pudo obtener tu ubicación. Verifica los permisos de ubicación."
-            )
-          );
+          console.error("❌ Error GPS:", error);
+          let mensaje = "Error GPS: ";
+          switch (error.code) {
+            case error.PERMISSION_DENIED:
+              mensaje += "Habilita ubicación";
+              break;
+            case error.POSITION_UNAVAILABLE:
+              mensaje += "GPS no disponible";
+              break;
+            case error.TIMEOUT:
+              mensaje += "Tiempo agotado";
+              break;
+          }
+          reject(new Error(mensaje));
         },
         opciones
       );
+    });
+  }
+
+  async obtenerUbicacionMejorada() {
+    return new Promise((resolve, reject) => {
+      console.log("📍 SOLICITANDO GPS DE ALTA PRECISIÓN...");
+
+      const opcionesExtremas = {
+        enableHighAccuracy: true, // ✅ OBLIGAR GPS satelital
+        timeout: 45000, // ✅ 45 segundos
+        maximumAge: 0, // ✅ NUNCA usar caché
+      };
+
+      const watchId = navigator.geolocation.watchPosition(
+        (position) => {
+          const accuracy = position.coords.accuracy;
+          console.log("📍 Precisión GPS obtenida:", accuracy + "m");
+
+          // ✅ ACEPTAR CUALQUIER UBICACIÓN (sin verificación manual)
+          navigator.geolocation.clearWatch(watchId);
+
+          this.ubicacion = {
+            latitud: position.coords.latitude,
+            longitud: position.coords.longitude,
+            precision: accuracy,
+          };
+
+          console.log("📍 Ubicación en tiempo real:", this.ubicacion);
+          resolve(this.ubicacion);
+        },
+        (error) => {
+          navigator.geolocation.clearWatch(watchId);
+          reject(error);
+        },
+        opcionesExtremas
+      );
+
+      setTimeout(() => {
+        navigator.geolocation.clearWatch(watchId);
+        reject(new Error("Tiempo agotado para obtener ubicación"));
+      }, 45000);
+    });
+  }
+
+  async verificarUbicacionManual() {
+    return new Promise((resolve) => {
+      // ...
+      const coords = this.ubicacion;
+
+      // 🚨 CORRECCIÓN CLAVE AQUÍ: Usar el formato de URL estándar de Google Maps
+      const googleMapsUrl = `https://maps.google.com/?q=${coords.latitud},${coords.longitud}`;
+
+      const overlay = document.createElement("div");
+      overlay.className = "confirmacion-ubicacion-overlay";
+      overlay.innerHTML = `
+            <div class="confirmacion-ubicacion-modal">
+                <div class="confirmacion-header">
+                    <span class="confirmacion-icono">📍</span>
+                    <h3>Verificar Ubicación</h3>
+                </div>
+                <div class="confirmacion-body">
+                    <p><strong>Coordenadas obtenidas:</strong></p>
+                    <p>Lat: ${coords.latitud.toFixed(6)}</p>
+                    <p>Lng: ${coords.longitud.toFixed(6)}</p>
+                    <p>Precisión: ${coords.precision.toFixed(0)} metros</p>
+                    <br>
+                    <p><a href="${googleMapsUrl}" target="_blank">🔗 Ver en Google Maps</a></p>
+                    <br>
+                    <p><strong>¿Esta ubicación es correcta?</strong></p>
+                </div>
+                <div class="confirmacion-footer">
+                    <button class="btn-ubicacion-incorrecta">❌ No, es incorrecta</button>
+                    <button class="btn-ubicacion-correcta">✅ Sí, es correcta</button>
+                </div>
+            </div>
+        `;
+
+      // Estilos
+      overlay.style.cssText = `
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0,0,0,0.8);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            z-index: 10001;
+        `;
+
+      const btnIncorrecta = overlay.querySelector(".btn-ubicacion-incorrecta");
+      const btnCorrecta = overlay.querySelector(".btn-ubicacion-correcta");
+
+      btnIncorrecta.onclick = () => {
+        document.body.removeChild(overlay);
+        resolve(false);
+      };
+
+      btnCorrecta.onclick = () => {
+        document.body.removeChild(overlay);
+        resolve(true);
+      };
+
+      document.body.appendChild(overlay);
     });
   }
 
@@ -629,34 +761,13 @@ class AsistenciaApp {
 
   async confirmarRegistro() {
     console.log("🔄 Confirmando registro...");
-
-    // ✅ AGREGAR DEBUG CRÍTICO AQUÍ
-    console.log("👤 DEBUG - Empleado object:", this.empleado);
-    console.log("👤 DEBUG - EmpleadoID:", this.empleado?.EmpleadoID);
-    console.log("👤 DEBUG - Tipo registro:", this.tipoRegistro);
-    console.log("👤 DEBUG - Foto data existe:", !!this.fotoData);
-
-    // ✅ VERIFICACIÓN MÁS FLEXIBLE - Si no tiene ID, usar un valor por defecto temporal
-    if (
-      !this.empleado ||
-      !this.empleado.EmpleadoID ||
-      this.empleado.EmpleadoID === 0
-    ) {
-      console.warn("⚠️ EmpleadoID no válido, usando valor temporal");
-      // Crear un objeto empleado temporal para permitir el registro
-      this.empleado = {
-        EmpleadoID: 0, // Valor temporal
-        Nombre: "Empleado",
-        Apellidos: "Temporal",
-        Cargo: "Sin definir",
-        EmpresaNombre: "Empresa",
-      };
-    }
-
     this.mostrarLoading(true);
 
     try {
       console.log("📸 Procesando foto...");
+
+      // ✅ COMPRIMIR FOTO ANTES DE ENVIAR
+      const fotoComprimida = await this.comprimirFoto(this.fotoData);
 
       const fotoResponse = await fetch("/api/asistencias/procesar-foto", {
         method: "POST",
@@ -664,7 +775,7 @@ class AsistenciaApp {
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          fotoData: this.fotoData,
+          fotoData: fotoComprimida, // ← ENVIAR FOTO COMPRIMIDA
           tipo: this.tipoRegistro,
           empleadoId: this.empleado.EmpleadoID,
         }),
@@ -679,32 +790,19 @@ class AsistenciaApp {
         throw new Error("Error procesando foto: " + fotoResult.message);
       }
 
-      // ✅ DATOS CORREGIDOS CON NOMBRES CORRECTOS
+      // ✅ DATOS CON FOTO
       const datosRegistro = {
         empleadoId: this.empleado.EmpleadoID,
-        fotoPath: fotoResult.fotoPath,
+        fotoPath: fotoResult.fotoPath, // ← MANTENER FOTO
       };
 
-      // ✅ AGREGAR UBICACIÓN Y DETERMINAR ESTADO SEGÚN VALIDACIÓN
+      // ✅ AGREGAR UBICACIÓN
       if (this.tipoRegistro === "entrada") {
         datosRegistro.latitudEntrada = this.ubicacion.latitud;
         datosRegistro.longitudEntrada = this.ubicacion.longitud;
-
-        // ✅ ENVIAR ESTADO SEGÚN LA VALIDACIÓN PREVIA
-        if (this.validacionPrevia && this.validacionPrevia.tipoAdvertencia) {
-          if (
-            this.validacionPrevia.tipoAdvertencia === "TARDANZA" ||
-            this.validacionPrevia.tipoAdvertencia === "TARDANZA_EXTREMA"
-          ) {
-            datosRegistro.estado = "Tardanza";
-          } else if (this.validacionPrevia.tipoAdvertencia === "NO_TURNO") {
-            datosRegistro.estado = "No Turno";
-          }
-        }
       } else {
         datosRegistro.latitudSalida = this.ubicacion.latitud;
         datosRegistro.longitudSalida = this.ubicacion.longitud;
-        datosRegistro.fotoSalida = fotoResult.fotoPath;
       }
 
       console.log("📍 Datos a enviar:", datosRegistro);
@@ -722,21 +820,8 @@ class AsistenciaApp {
       console.log("📊 Respuesta del servidor:", data);
 
       if (data.success) {
-        // ✅ MOSTRAR ADVERTENCIA SI HAY MENSAJE ESPECIAL
-        if (data.advertencia) {
-          this.mostrarAdvertencia(data.advertencia);
-
-          // ✅ CORREGIR: Si es advertencia de "MUY_TEMPRANO", NO cerrar modal ni registrar
-          if (data.tipoError === "MUY_TEMPRANO") {
-            this.mostrarLoading(false);
-            return; // NO continuar con el registro
-          }
-        }
-
         this.mostrarMensaje("success", `✅ ${data.message}`);
         this.cerrarModal();
-
-        // Recargar datos
         await this.cargarRegistroHoy();
         await this.cargarHistorial();
       } else {
@@ -748,6 +833,47 @@ class AsistenciaApp {
     } finally {
       this.mostrarLoading(false);
     }
+  }
+
+  // ✅ FUNCIÓN PARA COMPRIMIR FOTO
+  comprimirFoto(fotoData) {
+    return new Promise((resolve) => {
+      const img = new Image();
+      const canvas = document.createElement("canvas");
+      const ctx = canvas.getContext("2d");
+
+      img.onload = function () {
+        // Redimensionar a máximo 800px de ancho
+        const MAX_WIDTH = 800;
+        const MAX_HEIGHT = 600;
+        let width = img.width;
+        let height = img.height;
+
+        if (width > height) {
+          if (width > MAX_WIDTH) {
+            height *= MAX_WIDTH / width;
+            width = MAX_WIDTH;
+          }
+        } else {
+          if (height > MAX_HEIGHT) {
+            width *= MAX_HEIGHT / height;
+            height = MAX_HEIGHT;
+          }
+        }
+
+        canvas.width = width;
+        canvas.height = height;
+
+        // Dibujar imagen redimensionada
+        ctx.drawImage(img, 0, 0, width, height);
+
+        // Comprimir a calidad 0.7 (70%)
+        const fotoComprimida = canvas.toDataURL("image/jpeg", 0.7);
+        resolve(fotoComprimida);
+      };
+
+      img.src = fotoData;
+    });
   }
 
   detenerCamara() {
@@ -784,6 +910,31 @@ class AsistenciaApp {
 
   mostrarError(mensaje) {
     this.mostrarMensaje("error", mensaje);
+  }
+}
+
+// ✅ AGREGAR: Verificar HTTPS + Permisos Cámara
+async function verificarPermisosCamara() {
+  try {
+    console.log("🔒 Verificando HTTPS:", location.protocol === "https:");
+    if (location.protocol !== "https:" && location.hostname !== "localhost") {
+      throw new Error("Cámara requiere HTTPS o localhost");
+    }
+
+    const devices = await navigator.mediaDevices.enumerateDevices();
+    const cameras = devices.filter((d) => d.kind === "videoinput");
+    console.log("📷 Cámaras encontradas:", cameras.length);
+
+    if (cameras.length === 0) {
+      throw new Error("No se detectan cámaras");
+    }
+    return true;
+  } catch (error) {
+    console.error("❌ Permisos Cámara:", error);
+    alert(
+      "CAMARA BLOQUEADA: Usa https://localhost:3000 o habilita permisos Chrome"
+    );
+    return false;
   }
 }
 

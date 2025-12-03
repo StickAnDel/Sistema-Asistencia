@@ -43,7 +43,8 @@ body {
     gap: 15px;
 }
 
-.btn-back, .btn-logout {
+.btn-back,
+.btn-logout {
     padding: 10px 20px;
     border: none;
     border-radius: 8px;
@@ -103,7 +104,8 @@ body {
     font-size: 0.9em;
 }
 
-.filter-group input, .filter-group select {
+.filter-group input,
+.filter-group select {
     padding: 12px;
     border: 2px solid #e9ecef;
     border-radius: 8px;
@@ -111,12 +113,14 @@ body {
     transition: border-color 0.3s ease;
 }
 
-.filter-group input:focus, .filter-group select:focus {
+.filter-group input:focus,
+.filter-group select:focus {
     outline: none;
     border-color: #3498db;
 }
 
-.btn-generar, .btn-export {
+.btn-generar,
+.btn-export {
     padding: 12px 20px;
     border: none;
     border-radius: 8px;
@@ -288,4 +292,20 @@ body {
     .stats-grid {
         grid-template-columns: 1fr;
     }
+
+    .btn-mapa {
+        background: #3498db;
+        color: white;
+        border: none;
+        padding: 4px 8px;
+        border-radius: 4px;
+        font-size: 12px;
+        cursor: pointer;
+        transition: background 0.3s;
+    }
+
+    .btn-mapa:hover {
+        background: #2980b9;
+    }
+
 }

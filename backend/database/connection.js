@@ -1,53 +1,42 @@
-const sql = require('mssql');
+const { Pool } = require('pg');
 
-const dbConfig = {
-    server: 'DESKTOP-QGM0FN2\\SQLEXPRESS',
-    database: 'SistemaAsistencia',
-    user: 'sa',
-    password: 'Stick900',
-    options: {
-        enableArithAbort: true,
-        trustServerCertificate: true,
-        encrypt: false
-    },
-    pool: {
-        max: 10,
-        min: 0,
-        idleTimeoutMillis: 30000
-    }
-};
-
-let poolConnection;
+const pool = new Pool({
+  user: process.env.PG_USER,         // usuario de PostgreSQL
+  host: process.env.PG_HOST,         // host de la base de datos en Render
+  database: process.env.PG_DATABASE, // nombre de la base de datos en Render
+  password: process.env.PG_PASSWORD, // contraseña
+  port: process.env.PG_PORT,         // puerto, usualmente 5432
+  ssl: {
+    rejectUnauthorized: false       // para que acepte conexión SSL sin error en Render
+  },
+  max: 10,
+  idleTimeoutMillis: 30000
+});
 
 const getConnection = async () => {
-    try {
-        if (poolConnection) {
-            return poolConnection;
-        }
-        
-        poolConnection = await sql.connect(dbConfig);
-        console.log('✅ Conectado a SQL Server correctamente');
-        return poolConnection;
-    } catch (error) {
-        console.error('❌ Error conectando a SQL Server:', error.message);
-        throw error;
-    }
+  try {
+    const client = await pool.connect();
+    console.log('✅ Conectado a PostgreSQL correctamente');
+    return client;
+  } catch (error) {
+    console.error('❌ Error conectando a PostgreSQL:', error.message);
+    throw error;
+  }
 };
 
-const closeConnection = async () => {
-    try {
-        if (poolConnection) {
-            await poolConnection.close();
-            poolConnection = null;
-            console.log('🔌 Conexión cerrada');
-        }
-    } catch (error) {
-        console.error('Error cerrando conexión:', error);
+const closeConnection = async (client) => {
+  try {
+    if (client) {
+      client.release();
+      console.log('🔌 Conexión liberada');
     }
+  } catch (error) {
+    console.error('Error liberando conexión:', error);
+  }
 };
 
 module.exports = {
-    getConnection,
-    closeConnection,
-    sql
+  getConnection,
+  closeConnection,
+  pool
 };

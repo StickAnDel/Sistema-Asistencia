@@ -425,33 +425,37 @@ router.put("/:id", upload.single("foto"), async (req, res) => {
 
     // Preparar consulta de actualización
     let updateQuery = `
-            UPDATE Empleados 
-            SET Nombre = @nombre,
-                Apellidos = @apellidos,
-                Telefono = @telefono,
-                Direccion = @direccion,
-                Cargo = @cargo,
-                EmpresaID = @empresaId,
-                Usuario = @usuario,
-                FechaInicioTurno = @fechaInicioTurno,
-                FechaFinTurno = @fechaFinTurno
-        `;
+    UPDATE Empleados 
+    SET Nombre = @nombre,
+        Apellidos = @apellidos,
+        Telefono = @telefono,
+        Direccion = @direccion,
+        Cargo = @cargo,
+        EmpresaID = @empresaId,
+        Usuario = @usuario,
+        FechaInicioTurno = @fechaInicioTurno,
+        FechaFinTurno = @fechaFinTurno
+`;
 
     // En la parte de la contraseña:
     if (contraseña && contraseña.trim() !== "") {
       const contraseñaHash = await bcrypt.hash(contraseña, 10);
       updateQuery += ", Contraseña = @contraseña";
-      dbRequest.input("contraseña", sql.VarChar(255), contraseñaHash); // ← Cambiado
+      dbRequest.input("contraseña", sql.VarChar(255), contraseñaHash);
     }
 
     if (fotoPath !== undefined) {
       updateQuery += ", FotoPath = @fotoPath";
-      dbRequest.input("fotoPath", sql.VarChar(255), fotoPath); // ← Cambiado
+      dbRequest.input("fotoPath", sql.VarChar(255), fotoPath);
     }
 
-    // Y en la ejecución final:
-    const result = await dbRequest.query(updateQuery); // ← Cambiado
+    // ✅ CORRECCIÓN CRÍTICA: AGREGAR WHERE CLAUSE
+    updateQuery += " WHERE EmpleadoID = @id";
 
+    // Ejecutar la consulta
+    const result = await dbRequest.query(updateQuery);
+
+    
     // Actualizar horarios
     if (horarios) {
       try {

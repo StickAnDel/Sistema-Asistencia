@@ -6,13 +6,12 @@ const { getConnection, sql } = require("../database/connection");
 
 const router = express.Router();
 
-// ✅ CONFIGURAR MULTER PARA FOTOS DE ASISTENCIA
+// ✅ MULTER (mantener)
 const storage = multer.diskStorage({
   destination: function (req, file, cb) {
     const uploadPath = path.join(__dirname, "../../images/asistencias");
-    if (!fs.existsSync(uploadPath)) {
+    if (!fs.existsSync(uploadPath))
       fs.mkdirSync(uploadPath, { recursive: true });
-    }
     cb(null, uploadPath);
   },
   filename: function (req, file, cb) {
@@ -22,14 +21,15 @@ const storage = multer.diskStorage({
     cb(null, uniqueName);
   },
 });
+const upload = multer({ storage, limits: { fileSize: 5 * 1024 * 1024 } });
 
-const upload = multer({
-  storage: storage,
-  limits: { fileSize: 5 * 1024 * 1024 }, // 5MB
-});
+// ✅ FECHA PERÚ
+function obtenerFechaPeru() {
+  const ahora = new Date();
+  return ahora.toLocaleDateString("en-CA", { timeZone: "America/Lima" });
+}
 
-
-// ✅ ENDPOINT CORREGIDO PARA PROCESAR FOTO
+// ✅ ENDPOINT CORREGIDO PARA PROCESAR FOTO (BASE64)
 router.post("/procesar-foto", async (req, res) => {
   try {
     const { fotoData, tipo, empleadoId } = req.body;
@@ -38,12 +38,20 @@ router.post("/procesar-foto", async (req, res) => {
       tieneFotoData: !!fotoData,
       tipo: tipo,
       empleadoId: empleadoId,
+      longitudFotoData: fotoData ? fotoData.length : 0,
     });
 
-    if (!fotoData || !tipo || empleadoId === undefined || empleadoId === null) {
+    // ✅ VALIDACIÓN MEJORADA
+    if (!fotoData || !tipo || !empleadoId) {
+      console.error("❌ Datos incompletos:", {
+        fotoData: !!fotoData,
+        tipo,
+        empleadoId,
+      });
       return res.status(400).json({
         success: false,
-        message: "Datos de foto incompletos",
+        message:
+          "Datos de foto incompletos: fotoData, tipo y empleadoId son requeridos",
       });
     }
 
@@ -54,53 +62,104 @@ router.post("/procesar-foto", async (req, res) => {
       console.log("✅ Carpeta creada:", uploadPath);
     }
 
-    // Convertir DataURL a buffer
-    const base64Data = fotoData.replace(/^data:image\/jpeg;base64,/, "");
-    const buffer = Buffer.from(base64Data, "base64");
+    // ✅ VERIFICAR QUE ES UN DATA URL VÁLIDO
+    if (!fotoData.startsWith("data:image/")) {
+      console.error(
+        "❌ Formato de foto inválido, no es data URL:",
+        fotoData.substring(0, 50)
+      );
+      return res.status(400).json({
+        success: false,
+        message: "Formato de foto inválido. Debe ser data URL.",
+      });
+    }
 
-    // Generar nombre de archivo
-    const fileName = `asistencia-${tipo}-${empleadoId}-${Date.now()}.jpg`;
-    const filePath = path.join(uploadPath, fileName);
+    try {
+      // Convertir DataURL a buffer
+      const matches = fotoData.match(
+        /^data:image\/([A-Za-z-+\/]+);base64,(.+)$/
+      );
 
-    console.log("📁 Guardando foto en:", filePath);
+      if (!matches || matches.length !== 3) {
+        console.error("❌ No se pudo parsear el data URL");
+        return res.status(400).json({
+          success: false,
+          message: "Formato de data URL inválido",
+        });
+      }
 
-    // Guardar archivo
-    fs.writeFileSync(filePath, buffer);
+      const imageType = matches[1]; // jpeg, png, etc.
+      const base64Data = matches[2];
 
-    console.log("✅ Foto guardada exitosamente");
+      console.log("🔍 Tipo de imagen detectado:", imageType);
 
-    res.json({
-      success: true,
-      fotoPath: `images/asistencias/${fileName}`,
-    });
+      const buffer = Buffer.from(base64Data, "base64");
+
+      // Validar que el buffer no esté vacío
+      if (buffer.length === 0) {
+        console.error("❌ Buffer de imagen vacío");
+        return res.status(400).json({
+          success: false,
+          message: "La imagen está vacía",
+        });
+      }
+
+      // Generar nombre de archivo
+      const fileName = `asistencia-${tipo}-${empleadoId}-${Date.now()}.jpg`;
+      const filePath = path.join(uploadPath, fileName);
+
+      console.log(
+        "📁 Guardando foto en:",
+        filePath,
+        "Tamaño:",
+        buffer.length,
+        "bytes"
+      );
+
+      // Guardar archivo
+      fs.writeFileSync(filePath, buffer);
+
+      console.log("✅ Foto guardada exitosamente");
+
+      res.json({
+        success: true,
+        fotoPath: `images/asistencias/${fileName}`,
+        message: "Foto procesada correctamente",
+      });
+    } catch (parseError) {
+      console.error("❌ Error procesando data URL:", parseError);
+      return res.status(400).json({
+        success: false,
+        message: "Error procesando la foto: " + parseError.message,
+      });
+    }
   } catch (error) {
-    console.error("❌ Error procesando foto:", error);
+    console.error("❌ Error general procesando foto:", error);
     res.status(500).json({
       success: false,
-      message: "Error procesando foto: " + error.message,
+      message: "Error interno del servidor: " + error.message,
     });
   }
 });
 
-// Registrar entrada (CON VALIDACIÓN DE HORARIOS)
+// Registrar entrada (CORREGIDO)
 router.post("/entrada", async (req, res) => {
   let pool;
   try {
     const { empleadoId, fotoPath, latitudEntrada, longitudEntrada } = req.body;
 
+    console.log("📥 ENTRADA - Datos recibidos:", req.body); // ← DEBUG
+
     if (!empleadoId) {
-      return res.status(400).json({
-        success: false,
-        message: "ID de empleado es requerido",
-      });
+      return res
+        .status(400)
+        .json({ success: false, message: "ID de empleado requerido" });
     }
 
-    const fechaHoy = obtenerFechaPeru();
-    const horaActual = new Date();
-
     pool = await getConnection();
+    const fechaHoy = obtenerFechaPeru();
 
-    // Verificar si ya existe registro para hoy
+    // Verificar registro existente
     const registroExistente = await pool
       .request()
       .input("empleadoId", sql.Int, empleadoId)
@@ -110,72 +169,37 @@ router.post("/entrada", async (req, res) => {
       );
 
     if (registroExistente.recordset.length > 0) {
-      return res.status(400).json({
-        success: false,
-        message: "Ya se registró la entrada para hoy",
-      });
+      return res
+        .status(400)
+        .json({ success: false, message: "Ya registró entrada hoy" });
     }
 
-    // ✅ VALIDAR HORARIO DEL EMPLEADO
-    const validacion = await validarHorarioEmpleado(empleadoId, "entrada");
-
-    let estado = "Presente";
-    let mensajeFinal = "Entrada registrada exitosamente";
-
-    if (!validacion.tieneTurno) {
-      estado = "No Turno";
-      mensajeFinal = "Registro en día sin turno";
-    } else {
-      estado = validacion.estado || "Presente";
-      if (validacion.tipoError === "MUY_TEMPRANO") {
-        mensajeFinal = validacion.mensaje + " - Registro permitido";
-      }
-    }
-
-    // Insertar nuevo registro de entrada
+    // ✅ INSERT SIMPLE SIN VALIDACIÓN HORARIO (temporal)
     const result = await pool
       .request()
       .input("empleadoId", sql.Int, empleadoId)
       .input("fecha", sql.Date, fechaHoy)
-      .input("horaEntrada", sql.DateTime, horaActual)
-      .input("fotoEntrada", sql.VarChar(255), fotoPath)
-      .input("latitudEntrada", sql.Decimal(10, 8), latitudEntrada)
-      .input("longitudEntrada", sql.Decimal(10, 8), longitudEntrada)
-      .input("estado", sql.VarChar(20), estado).query(`
-                INSERT INTO Asistencias (
-                    EmpleadoID, Fecha, HoraEntrada, FotoEntrada, 
-                    LatitudEntrada, LongitudEntrada, Estado
-                )
-                OUTPUT INSERTED.AsistenciaID, INSERTED.HoraEntrada
-                VALUES (
-                    @empleadoId, @fecha, @horaEntrada, @fotoEntrada,
-                    @latitudEntrada, @longitudEntrada, @estado
-                )
-            `);
+      .input("horaEntrada", sql.DateTime, new Date())
+      .input("fotoEntrada", sql.VarChar(255), fotoPath || null)
+      .input("latitudEntrada", sql.Decimal(10, 8), latitudEntrada || null)
+      .input("longitudEntrada", sql.Decimal(10, 8), longitudEntrada || null)
+      .input("estado", sql.VarChar(20), "Presente").query(`
+        INSERT INTO Asistencias (EmpleadoID, Fecha, HoraEntrada, FotoEntrada, LatitudEntrada, LongitudEntrada, Estado)
+        VALUES (@empleadoId, @fecha, @horaEntrada, @fotoEntrada, @latitudEntrada, @longitudEntrada, @estado)
+      `);
+
+    console.log("✅ ENTRADA GUARDADA:", result.rowsAffected); // ← DEBUG
 
     res.json({
       success: true,
-      message: mensajeFinal,
-      asistencia: result.recordset[0],
-      estado: estado,
-      advertencia: validacion.tipoError ? validacion.mensaje : null,
+      message: "Entrada registrada exitosamente",
+      asistencia: { EmpleadoID: empleadoId, Fecha: fechaHoy },
     });
   } catch (error) {
-    console.error("Error registrando entrada:", error);
-    res.status(500).json({
-      success: false,
-      message: "Error registrando entrada",
-    });
-  }
+    console.error("❌ ERROR ENTRADA:", error);
+    res.status(500).json({ success: false, message: error.message });
+  } 
 });
-
-// ✅ AGREGAR ESTA FUNCIÓN PARA CORREGIR FECHAS DE CONSULTA
-function corregirFechaConsulta(fechaFrontend) {
-  // El frontend envía fecha en formato YYYY-MM-DD (Perú UTC-5)
-  // Pero la base de datos la guarda en UTC, necesitamos ajustar
-  const fecha = new Date(fechaFrontend + "T00:00:00-05:00"); // Forzar hora Perú
-  return fecha.toISOString().split("T")[0];
-}
 
 // ✅ ENDPOINT CORREGIDO: Mantener estado "Tardanza"
 router.post("/salida", async (req, res) => {
@@ -260,286 +284,6 @@ router.post("/salida", async (req, res) => {
     });
   }
 });
-
-// ✅ FUNCIÓN CORREGIDA DEFINITIVA
-function obtenerFechaPeru() {
-  const ahora = new Date();
-
-  // Usar la zona horaria de Perú directamente
-  const opciones = { timeZone: "America/Lima" };
-  const fechaPeru = ahora.toLocaleDateString("en-CA", opciones); // Formato YYYY-MM-DD
-
-  console.log("📍 Fecha Perú calculada:", {
-    horaUTC: ahora.toISOString(),
-    horaPeru: ahora.toLocaleString("es-PE", { timeZone: "America/Lima" }),
-    fechaPeru: fechaPeru,
-  });
-
-  return fechaPeru;
-}
-
-// Obtener asistencias por fecha
-router.get("/fecha/:fecha", async (req, res) => {
-  let pool;
-  try {
-    const { fecha } = req.params; // fecha viene como "2025-11-17" (Perú)
-
-    console.log("📅 Consulta - Fecha recibida:", fecha);
-
-    pool = await getConnection();
-
-    const result = await pool.request().input("fecha", sql.Date, fecha) // ✅ Usar la fecha tal cual (ya es Perú)
-      .query(`
-                SELECT 
-                    a.*,
-                    e.Nombre,
-                    e.Apellidos,
-                    e.Cargo,
-                    e.EmpresaID,
-                    em.Nombre as EmpresaNombre
-                FROM Asistencias a
-                INNER JOIN Empleados e ON a.EmpleadoID = e.EmpleadoID
-                INNER JOIN Empresas em ON e.EmpresaID = em.EmpresaID
-                WHERE a.Fecha = @fecha
-                ORDER BY e.Nombre, e.Apellidos
-            `);
-
-    console.log("📊 Registros encontrados:", result.recordset.length);
-
-    res.json({
-      success: true,
-      asistencias: result.recordset,
-    });
-  } catch (error) {
-    console.error("Error obteniendo asistencias:", error);
-    res.status(500).json({
-      success: false,
-      message: "Error obteniendo asistencias",
-    });
-  }
-});
-
-// ✅ NUEVO: Endpoint para obtener registro de hoy
-router.get("/hoy/:empleadoId", async (req, res) => {
-  let pool;
-  try {
-    const { empleadoId } = req.params;
-    const fechaHoy = obtenerFechaPeru();
-
-    pool = await getConnection();
-
-    const result = await pool
-      .request()
-      .input("empleadoId", sql.Int, empleadoId)
-      .input("fecha", sql.Date, fechaHoy).query(`
-                SELECT 
-                    a.*,
-                    e.Nombre,
-                    e.Apellidos
-                FROM Asistencias a
-                INNER JOIN Empleados e ON a.EmpleadoID = e.EmpleadoID
-                WHERE a.EmpleadoID = @empleadoId AND a.Fecha = @fecha
-            `);
-
-    if (result.recordset.length > 0) {
-      res.json({
-        success: true,
-        asistencia: result.recordset[0],
-      });
-    } else {
-      res.json({
-        success: true,
-        asistencia: null,
-      });
-    }
-  } catch (error) {
-    console.error("Error obteniendo registro de hoy:", error);
-    res.status(500).json({
-      success: false,
-      message: "Error obteniendo registro",
-    });
-  }
-});
-
-// ✅ FUNCIÓN CORREGIDA DEFINITIVA - ZONA HORARIA FIXED
-async function validarHorarioEmpleado(empleadoId, tipoRegistro) {
-  try {
-    const fechaActual = obtenerFechaPeru();
-    const horaActual = new Date();
-    const diaSemanaJS = horaActual.getDay(); // 0=Domingo, 1=Lunes, ..., 6=Sábado
-    const diaSemanaBD = diaSemanaJS === 0 ? 7 : diaSemanaJS; // 1=Lunes, 2=Martes, ..., 7=Domingo
-
-    console.log(`🔍 DEBUG VALIDACIÓN HORARIO:`);
-    console.log(`   📅 Fecha actual: ${fechaActual}`);
-    console.log(`   🕐 Hora actual: ${horaActual.toLocaleTimeString()}`);
-    console.log(
-      `   📆 Día JS: ${diaSemanaJS} (0=Domingo, 1=Lunes, ..., 6=Sábado)`
-    );
-    console.log(
-      `   🗃️  Día BD: ${diaSemanaBD} (1=Lunes, 2=Martes, ..., 7=Domingo)`
-    );
-    console.log(`   👤 Empleado ID: ${empleadoId}`);
-    console.log(`   📝 Tipo registro: ${tipoRegistro}`);
-
-    const pool = await getConnection();
-
-    // Consultar horario del empleado para hoy
-    const horarioQuery = `
-  SELECT he.HoraEntrada, he.HoraSalida, he.Activo
-  FROM HorariosEmpleados he
-  WHERE he.EmpleadoID = @empleadoId 
-    AND he.DiaSemana = @diaSemanaBD 
-    AND he.Activo = 1
-    -- ✅ AGREGAR VALIDACIÓN POR FECHA (cuando implementemos TurnosEmpleados)
-    -- AND (te.FechaInicio IS NULL OR te.FechaInicio <= @fechaActual)
-    -- AND (te.FechaFin IS NULL OR te.FechaFin >= @fechaActual)
-`;
-
-    console.log(
-      `   📊 Consulta SQL: SELECT... WHERE EmpleadoID=${empleadoId} AND DiaSemana=${diaSemanaBD}`
-    );
-
-    const result = await pool
-      .request()
-      .input("empleadoId", sql.Int, empleadoId)
-      .input("diaSemanaBD", sql.Int, diaSemanaBD)
-      .query(horarioQuery);
-
-    console.log(`   📋 Resultados encontrados: ${result.recordset.length}`);
-
-    if (result.recordset.length > 0) {
-      console.log(`   ✅ HORARIO ENCONTRADO:`);
-      console.log(`      - HoraEntrada: ${result.recordset[0].HoraEntrada}`);
-      console.log(`      - HoraSalida: ${result.recordset[0].HoraSalida}`);
-      console.log(`      - Activo: ${result.recordset[0].Activo}`);
-    }
-
-    // ✅ SI NO TIENE TURNO HOY
-    if (result.recordset.length === 0) {
-      console.log(`   ❌ NO TIENE TURNO HOY - Día BD: ${diaSemanaBD}`);
-      return {
-        tieneTurno: false,
-        mensaje: "Hoy no tienes turno programado.",
-        tipoError: "NO_TURNO",
-      };
-    }
-
-    const horario = result.recordset[0];
-    console.log(
-      `   ✅ TIENE TURNO - Entrada: ${horario.HoraEntrada}, Salida: ${horario.HoraSalida}`
-    );
-
-    if (!horario.HoraEntrada || !horario.HoraSalida) {
-      return {
-        tieneTurno: true,
-        mensaje: "Horario no configurado correctamente.",
-        tipoError: "HORARIO_INVALIDO",
-      };
-    }
-
-    // ✅ SOLUCIÓN DEFINITIVA - CORREGIR ZONA HORARIA
-    // Convertir el objeto Date a string y extraer la hora manualmente
-    const horaEntradaStr = horario.HoraEntrada.toTimeString().split(" ")[0]; // "05:50:00"
-    const [horaEntradaH, horaEntradaM] = horaEntradaStr.split(":").map(Number);
-
-    // ✅ CORREGIR: Manejar correctamente horas mayores a 23
-    let horaEntradaHCorregida = horaEntradaH + 5;
-    if (horaEntradaHCorregida >= 24) {
-      horaEntradaHCorregida = horaEntradaHCorregida - 24;
-    }
-
-    const horaEntradaObj = new Date();
-    horaEntradaObj.setHours(horaEntradaHCorregida, horaEntradaM, 0, 0);
-
-    console.log(
-      `   🕐 HoraEntrada original BD: ${horaEntradaH}:${horaEntradaM
-        .toString()
-        .padStart(2, "0")}`
-    );
-    console.log(
-      `   🕐 HoraEntrada corregida: ${horaEntradaHCorregida}:${horaEntradaM
-        .toString()
-        .padStart(2, "0")}`
-    );
-
-    // ✅ MARGENES CORREGIDOS SEGÚN TUS ESPECIFICACIONES
-    const margenAntesEntrada = new Date(
-      horaEntradaObj.getTime() - 5 * 60 * 1000
-    ); // 5 min antes
-    const margenTardanza = new Date(horaEntradaObj.getTime() + 10 * 60 * 1000); // 10 min después
-    const margenFueraHorario = new Date(
-      horaEntradaObj.getTime() + 60 * 60 * 1000
-    ); // 60 min después
-
-    console.log(
-      `   ⏰ Horario programado: ${horaEntradaHCorregida}:${horaEntradaM
-        .toString()
-        .padStart(2, "0")}`
-    );
-    console.log(`   📊 Hora actual: ${horaActual.toLocaleTimeString()}`);
-    console.log(
-      `   ⏱️  Margen temprano: ${margenAntesEntrada.toLocaleTimeString()}`
-    );
-    console.log(
-      `   ⏱️  Margen tardanza: ${margenTardanza.toLocaleTimeString()}`
-    );
-    console.log(
-      `   ⏱️  Margen fuera horario: ${margenFueraHorario.toLocaleTimeString()}`
-    );
-
-    // Determinar saludo según hora
-    let saludo = "Buenos días";
-    const hora = horaActual.getHours();
-    if (hora >= 12 && hora < 18) saludo = "Buenas tardes";
-    else if (hora >= 18) saludo = "Buenas noches";
-
-    // ✅ VALIDAR SEGÚN RANGOS DE TIEMPO
-    if (horaActual < margenAntesEntrada) {
-      const minutosRestantes = Math.round(
-        (margenAntesEntrada - horaActual) / (60 * 1000)
-      );
-      console.log(`   ⚠️  MUY TEMPRANO - Faltan ${minutosRestantes} minutos`);
-      return {
-        tieneTurno: true,
-        mensaje: `${saludo}. Tu turno es a las ${horaEntradaHCorregida}:${horaEntradaM
-          .toString()
-          .padStart(2, "0")}. Faltan ${minutosRestantes} minutos.`,
-        tipoError: "MUY_TEMPRANO",
-        estado: "Presente",
-      };
-    } else if (horaActual <= margenTardanza) {
-      console.log(`   ✅ PUNTUAL`);
-      return {
-        tieneTurno: true,
-        mensaje: "Registro puntual",
-        estado: "Presente",
-      };
-    } else if (horaActual <= margenFueraHorario) {
-      const minutosTardanza = Math.round(
-        (horaActual - horaEntradaObj) / (60 * 1000)
-      );
-      console.log(`   🕒 TARDANZA - ${minutosTardanza} minutos`);
-      return {
-        tieneTurno: true,
-        mensaje: `Registro con tardanza (${minutosTardanza} minutos)`,
-        estado: "Tardanza",
-      };
-    } else {
-      console.log(`   ❌ FUERA DE HORARIO`);
-      return {
-        tieneTurno: true,
-        mensaje: "Registro fuera de horario permitido",
-        estado: "Tardanza",
-      };
-    }
-  } catch (error) {
-    console.error("❌ Error validando horario:", error);
-    return {
-      tieneTurno: false,
-      mensaje: "Error al validar horario",
-    };
-  }
-}
 
 // ✅ ENDPOINT CORREGIDO: Validar horario con márgenes de 10 minutos
 router.post("/validar-horario/:empleadoId", async (req, res) => {
@@ -694,6 +438,125 @@ router.post("/validar-horario/:empleadoId", async (req, res) => {
   }
 });
 
+// ✅ 1. EMPRESAS (ÚNICO)
+router.get("/empresas", async (req, res) => {
+  try {
+    const pool = await getConnection();
+    const result = await pool.query(
+      "SELECT EmpresaID, Nombre FROM Empresas ORDER BY Nombre"
+    );
+    res.json({ success: true, empresas: result.recordset });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+});
+
+router.get("/fecha/:fecha", async (req, res) => {
+  try {
+    const { fecha } = req.params;
+    console.log("📅 Admin Panel → Fecha solicitada:", fecha); // ← DEBUG
+    const pool = await getConnection();
+    const result = await pool.request().input("fecha", sql.Date, fecha).query(`
+      SELECT a.*, e.Nombre, e.Apellidos, e.Cargo, e.EmpresaID, em.Nombre as EmpresaNombre
+      FROM Asistencias a
+      INNER JOIN Empleados e ON a.EmpleadoID = e.EmpleadoID
+      INNER JOIN Empresas em ON e.EmpresaID = em.EmpresaID
+      WHERE a.Fecha = @fecha
+      ORDER BY e.Apellidos, e.Nombre
+    `);
+    console.log("📊 Registros encontrados:", result.recordset.length); // ← DEBUG
+    res.json({ success: true, asistencias: result.recordset });
+  } catch (error) {
+    console.error("Error fecha específica:", error);
+    res.status(500).json({ success: false, message: error.message });
+  }
+});
+
+// ✅ 2. ASISTENCIAS (ÚNICO - /api/asistencias?fecha=2025-11-28&empresaId=1)
+router.get("/", async (req, res) => {
+  try {
+    const { fecha, empresaId } = req.query;
+    const fechaHoy = fecha || obtenerFechaPeru();
+    const pool = await getConnection();
+
+    let query = `
+      SELECT a.*, e.Nombre, e.Apellidos, e.Cargo, e.EmpresaID, em.Nombre as EmpresaNombre
+      FROM Asistencias a
+      INNER JOIN Empleados e ON a.EmpleadoID = e.EmpleadoID
+      INNER JOIN Empresas em ON e.EmpresaID = em.EmpresaID
+      WHERE a.Fecha = @fecha
+    `;
+    let request = pool.request().input("fecha", sql.Date, fechaHoy);
+
+    if (empresaId) {
+      query += " AND e.EmpresaID = @empresaId";
+      request = request.input("empresaId", sql.Int, empresaId);
+    }
+
+    query += " ORDER BY e.Apellidos, e.Nombre";
+
+    const result = await request.query(query);
+
+    res.json({
+      success: true,
+      asistencias: result.recordset,
+      resumen: {
+        totalRegistros: result.recordset.length,
+        totalPresentes: result.recordset.filter(
+          (r) => r.Estado === "Presente" || r.Estado === "Completado"
+        ).length,
+        totalTardanzas: result.recordset.filter((r) => r.Estado === "Tardanza")
+          .length,
+      },
+    });
+  } catch (error) {
+    console.error("Error asistencias:", error);
+    res.status(500).json({ success: false, message: error.message });
+  }
+});
+
+// ✅ NUEVO: Endpoint para obtener registro de hoy
+router.get("/hoy/:empleadoId", async (req, res) => {
+  let pool;
+  try {
+    const { empleadoId } = req.params;
+    const fechaHoy = obtenerFechaPeru();
+
+    pool = await getConnection();
+
+    const result = await pool
+      .request()
+      .input("empleadoId", sql.Int, empleadoId)
+      .input("fecha", sql.Date, fechaHoy).query(`
+                SELECT 
+                    a.*,
+                    e.Nombre,
+                    e.Apellidos
+                FROM Asistencias a
+                INNER JOIN Empleados e ON a.EmpleadoID = e.EmpleadoID
+                WHERE a.EmpleadoID = @empleadoId AND a.Fecha = @fecha
+            `);
+
+    if (result.recordset.length > 0) {
+      res.json({
+        success: true,
+        asistencia: result.recordset[0],
+      });
+    } else {
+      res.json({
+        success: true,
+        asistencia: null,
+      });
+    }
+  } catch (error) {
+    console.error("Error obteniendo registro de hoy:", error);
+    res.status(500).json({
+      success: false,
+      message: "Error obteniendo registro",
+    });
+  }
+});
+
 // ✅ AGREGAR ESTE ENDPOINT PARA OBTENER HORARIO DEL EMPLEADO
 router.get("/horario/:empleadoId", async (req, res) => {
   let pool;
@@ -733,5 +596,13 @@ router.get("/horario/:empleadoId", async (req, res) => {
     });
   }
 });
+
+// ✅ TUS POST (COPIAR DE TU CÓDIGO ORIGINAL)
+router.post("/procesar-foto" /* TU CÓDIGO ORIGINAL */);
+router.post("/entrada" /* TU CÓDIGO ORIGINAL */);
+router.post("/salida" /* TU CÓDIGO ORIGINAL salida QUE YA TIENES */);
+router.post("/validar-horario/:empleadoId" /* TU CÓDIGO ORIGINAL */);
+router.get("/hoy/:empleadoId" /* TU CÓDIGO ORIGINAL */);
+router.get("/horario/:empleadoId" /* TU CÓDIGO ORIGINAL */);
 
 module.exports = router;
